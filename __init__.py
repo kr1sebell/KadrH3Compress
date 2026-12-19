@@ -1,4 +1,6 @@
 from pathlib import Path
+import numpy as np
+from PIL import Image
 import torch
 import nodes
 import comfy.samplers
@@ -156,8 +158,27 @@ class Converter:
         return {"ui": {"text": [target.name]}, "result": (target.name,)}
 
 
-NODE_CLASS_MAPPINGS = {"KadrH3QuickLoader": QuickLoader, "KadrH3CompressedLoader": Loader, "KadrH3Converter": Converter}
+class LighthouseReference:
+    CATEGORY = "Kadr/H3/examples"
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "run"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"reference": (["keeper", "pier"],)}}
+
+    def run(self, reference):
+        filename = {"keeper": "keeper.png", "pier": "pier.png"}[reference]
+        path = Path(__file__).parent / "examples" / "lighthouse" / filename
+        with Image.open(path) as source:
+            image = torch.from_numpy(np.array(source.convert("RGB"))).float().div_(255).unsqueeze(0)
+        preview = nodes.PreviewImage().save_images(image)
+        return {"ui": preview["ui"], "result": (image,)}
+
+
+NODE_CLASS_MAPPINGS = {"KadrH3LighthouseReference": LighthouseReference, "KadrH3QuickLoader": QuickLoader, "KadrH3CompressedLoader": Loader, "KadrH3Converter": Converter}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "KadrH3LighthouseReference": "Kadr H3 · Lighthouse Reference",
     "KadrH3QuickLoader": "Kadr H3 · Ref2VA (Pi-H3 / Spark)",
     "KadrH3CompressedLoader": "Kadr H3 · Compressed Loader",
     "KadrH3Converter": "Kadr H3 · Convert Pruned INT8",

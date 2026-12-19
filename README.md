@@ -1,6 +1,6 @@
 # Kadr H3 Compress
 
-[English](README.md) · [Русский](README.ru.md) · **v0.2.0 preview**
+[English](README.md) · [Русский](README.ru.md) · **v0.3.0 preview**
 
 **Kadr H3 Compress** runs MiniMax H3 in ComfyUI with a smaller GPU memory footprint. It keeps compressed weights in system RAM and decodes them on the GPU as each layer runs.
 
@@ -27,6 +27,27 @@ ComfyUI/models/
 3. Refresh the model list and drop [Ref2VA.json](example_workflows/Ref2VA.json) onto the canvas. Check the archive, Qwen and both VAE selections, especially if you use subfolders.
 4. Choose an image in **Load Image**. Describe the motion in **MiniMax H3 Reference to Video**, using `<Picture 1>` to refer to your image.
 5. Click **Run**. The workflow saves video with audio in `ComfyUI/output/video`. Defaults are 832 × 480, 124 frames at 24 fps.
+
+## Example · The Lighthouse Keeper
+
+The workflow includes two connected images and a prompt. `<Picture 1>` defines the character and `<Picture 2>` sets the scene. A red panda in a yellow raincoat walks along a wet pier and looks up at the lighthouse.
+
+| Character | Setting |
+|:---:|:---:|
+| ![Keeper](examples/lighthouse/keeper.png) | ![Pier](examples/lighthouse/pier.png) |
+
+After installation and conversion, open one workflow in ComfyUI.
+
+- [Lighthouse-Base.json](example_workflows/Lighthouse-Base.json) uses 20 steps with no extra extensions.
+- [Lighthouse.json](example_workflows/Lighthouse.json) uses Pi-H3 1.5 and Spark for a four-step run. See requirements below.
+
+Select your model files and click **Run**. The references load directly from the package. The workflow saves a 960 × 544 video with 124 frames at 24 fps under `ComfyUI/output/video` with the prefix Lighthouse. The seed is fixed at 42. To substitute a reference, connect the IMAGE output of a Load Image node in place of the corresponding Lighthouse Reference.
+
+[![Frame from the Pi-H3 and Spark run](examples/lighthouse/frame.png)](examples/lighthouse/result.mp4)
+
+[Download the video with audio](examples/lighthouse/result.mp4) · 5.17 s · 24 fps
+
+Lighthouse.json ran in 146.7 s on an RTX 3090. Peak GPU use reached 13.51 GiB during Qwen encoding and 7.82 GiB during H3 sampling with `gpu_gib = 1`, standard Spark and `--vram-headroom 9.5`. The base workflow may use different amounts of time and memory.
 
 ## Optional acceleration
 
