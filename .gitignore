@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.kadrh3
+*.safetensors
+*.pt
+*.pth
+*.zip
+*.log
+*.mp4
+*.part
+.kadr-*/
+.vscode/
+.idea/
