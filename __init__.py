@@ -1,5 +1,9 @@
 from pathlib import Path
 import torch
+import nodes
+import comfy.samplers
+from comfy_extras.nodes_custom_sampler import BasicScheduler
+from comfy_extras.nodes_minimax_h3 import MiniMaxH3SigmaShift
 import folder_paths
 import comfy.model_management as mm
 
@@ -78,6 +82,52 @@ class Loader:
         )
 
 
+class QuickLoader:
+    CATEGORY = "Kadr/H3"
+    RETURN_TYPES = ("MODEL", "SAMPLER", "SIGMAS", "STRING")
+    RETURN_NAMES = ("model", "sampler", "sigmas", "storage")
+    FUNCTION = "run"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = Loader.INPUT_TYPES()
+        inputs = schema["required"]
+        inputs.pop("adapter_strength")
+        inputs["use_pi_h3"] = ("BOOLEAN", {"default": False, "tooltip": "Pi-H3 1.5, Euler, 4 steps"})
+        inputs["use_spark"] = ("BOOLEAN", {"default": False, "tooltip": "Requires ComfyUI-Spark-H3"})
+        inputs["spark_path"] = (["none", "drop_k"], {"tooltip": "none = standard Spark. drop_k requires split kernels."})
+        return schema
+
+    def run(self, archive, gpu_gib, adapter_name, use_pi_h3, use_spark, spark_path, conditioning=None):
+        registry = nodes.NODE_CLASS_MAPPINGS
+        if use_pi_h3:
+            if adapter_name == "none":
+                raise ValueError("Select the Pi-H3 1.5 four-step adapter or disable use_pi_h3.")
+            if "pi-Flow Scheduler" not in registry or "Load LakonLab Adapter" not in registry:
+                raise RuntimeError("Install ComfyUI-piFlow or disable use_pi_h3.")
+        if use_spark:
+            major, minor = torch.cuda.get_device_capability(mm.get_torch_device())
+            name = f"MiniMaxH3SparkAttentionSM{major}{minor}"
+            if name not in registry:
+                raise RuntimeError(f"Install ComfyUI-Spark-H3 with {name} or disable use_spark.")
+        with device():
+            model, info = Loader().run(archive, gpu_gib, adapter_name if use_pi_h3 else "none", 1.0, conditioning)
+            model = MiniMaxH3SigmaShift.execute(model, 12.0, 3.0).result[0]
+            steps = 4 if use_pi_h3 else 20
+            if use_spark:
+                model = registry[name]().patch(
+                    model, mode="speed", steps=steps, warmup_mode="warmup_ratio",
+                    warmup_ratio=0.0, warmup_steps=4, topk_ratio=0.3, dense_layers=0,
+                    min_tokens=12288, strict=True, producer_chunk=8192, chunk_path=spark_path,
+                )[0]
+            if use_pi_h3:
+                sigmas = registry["pi-Flow Scheduler"]().get_sigmas(model, steps, 0.0, 1.0, 0.5)[0]
+            else:
+                sigmas = BasicScheduler.execute(model, "simple", steps, 1.0).result[0]
+        sampler = comfy.samplers.sampler_object("euler" if use_pi_h3 else "res_multistep")
+        return model, sampler, sigmas, info
+
+
 class Converter:
     CATEGORY = "Kadr/H3"
     RETURN_TYPES = ("STRING",)
@@ -106,8 +156,9 @@ class Converter:
         return {"ui": {"text": [target.name]}, "result": (target.name,)}
 
 
-NODE_CLASS_MAPPINGS = {"KadrH3CompressedLoader": Loader, "KadrH3Converter": Converter}
+NODE_CLASS_MAPPINGS = {"KadrH3QuickLoader": QuickLoader, "KadrH3CompressedLoader": Loader, "KadrH3Converter": Converter}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "KadrH3QuickLoader": "Kadr H3 · Ref2VA (Pi-H3 / Spark)",
     "KadrH3CompressedLoader": "Kadr H3 · Compressed Loader",
     "KadrH3Converter": "Kadr H3 · Convert Pruned INT8",
 }

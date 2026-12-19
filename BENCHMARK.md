@@ -7,7 +7,7 @@ Windows · RTX 3090 24 GiB · RAM 64 GiB · ComfyUI 0.46.0 (a277b5b) · PyTorch 
 | Model / Модель | Ref2VA pruned INT8 ConvRot |
 | Video / Видео | 832 × 1472, 158 frames, 24 fps |
 | References / Референсы | 2 |
-| Sampler / Сэмплер | Euler, π 1.5, 4 steps, Spark drop_k |
+| Sampler / Сэмплер | Euler, Pi-H3 1.5, 4 steps, Spark drop_k |
 | Compressed records / Сжатые матрицы | GPU 0.98 GiB, RAM 14.93 GiB |
 | Matrix restores / Распаковки | 200 × 4 = 800 |
 | NVML samples / Замеры NVML | 12 922 |
