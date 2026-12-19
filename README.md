@@ -1,6 +1,6 @@
 # Kadr H3 Compress
 
-[English](README.md) · [Русский](README.ru.md) · **v0.3.0 preview**
+[English](README.md) · [Русский](README.ru.md) · **v0.3.1 preview**
 
 **Kadr H3 Compress** runs MiniMax H3 in ComfyUI with a smaller GPU memory footprint. It keeps compressed weights in system RAM and decodes them on the GPU as each layer runs.
 
@@ -41,13 +41,11 @@ After installation and conversion, open one workflow in ComfyUI.
 - [Lighthouse-Base.json](example_workflows/Lighthouse-Base.json) uses 20 steps with no extra extensions.
 - [Lighthouse.json](example_workflows/Lighthouse.json) uses Pi-H3 1.5 and Spark for a four-step run. See requirements below.
 
-Select your model files and click **Run**. The references load directly from the package. The workflow saves a 960 × 544 video with 124 frames at 24 fps under `ComfyUI/output/video` with the prefix Lighthouse. The seed is fixed at 42. To substitute a reference, connect the IMAGE output of a Load Image node in place of the corresponding Lighthouse Reference.
+Select your model files and click **Run**. The references load directly from the package. The workflow saves a 1472 × 832 video with 124 frames at 24 fps under `ComfyUI/output/video` with the prefix Lighthouse. The seed is fixed at 42. To substitute a reference, connect the IMAGE output of a Load Image node in place of the corresponding Lighthouse Reference.
 
 [![Frame from the Pi-H3 and Spark run](examples/lighthouse/frame.png)](examples/lighthouse/result.mp4)
 
 [Download the video with audio](examples/lighthouse/result.mp4) · 5.17 s · 24 fps
-
-Lighthouse.json ran in 146.7 s on an RTX 3090. Peak GPU use reached 13.51 GiB during Qwen encoding and 7.82 GiB during H3 sampling with `gpu_gib = 1`, standard Spark and `--vram-headroom 9.5`. The base workflow may use different amounts of time and memory.
 
 ## Optional acceleration
 
@@ -68,17 +66,20 @@ Leave `spark_path = none` for standard Spark. The optional `drop_k` path require
 - For a 16 GiB card try `--vram-headroom 1.5 --disable-comfy-compiler`. Windows Portable users can run `run_16gb_portable.cmd`. Headroom applies across the process. Physical 16 GiB cards remain unverified.
 - For custom workflows use the [standalone loader](examples/loader.json). Connect positive to both its conditioning input and your guider. FFN chunking is built in. Use the original checkpoint for merging or export because streamed matrices are only populated during execution.
 
-## One measured run
+## Lighthouse benchmark
 
-| | Standard / Штатно | Kadr H3 Compress |
+Same scene, 1472 × 832 (1.22 MP), 124 frames, two references, seed 42. Both runs used an RTX 3090 with 9.5 GiB of headroom, Pi-H3 1.5, Spark and four Euler steps. [Method and limitations](BENCHMARK.md)
+
+| | Standard loader | Kadr H3 Compress |
 |---|---:|---:|
-| Checkpoint / Файл весов | 19.53 GiB | 17.10 GiB |
-| Qwen stage / Этап Qwen | 23.25 GiB | 13.75 GiB |
-| H3 sampling / Генерация H3 | 23.30 GiB | 12.36 GiB |
-| Sampling time / Время сэмплера | 156.64 s | 162.56 s |
-| Graph time / Время графа | 224.25 s | 279.33 s |
-
-The benchmark used a 24 GiB RTX 3090, two references, 832 × 1472, 158 frames, Pi-H3 1.5 and Spark drop_k. The compressed run reserved 9.5 GiB of headroom. Qwen used native DynamicVRAM offloading. Archive loading took 50.5 s. The recovered checkpoint matched byte for byte. The final latents differed from the standard run.
+| Peak VRAM across the run | 13.57 GiB | 13.53 GiB |
+| Preparation and Qwen | 13.53 GiB | 13.53 GiB |
+| Peak VRAM during H3 sampling | 13.57 GiB | 12.31 GiB |
+| Peak VRAM during decoding | 8.48 GiB | 7.06 GiB |
+| Model setup | 1.84 s | 49.75 s |
+| Sampling including initialization | 108.77 s | 107.48 s |
+| Whole graph including save | 165.28 s | 214.22 s |
+| Peak process RAM (RSS) | 19.21 GiB | 23.98 GiB |
 
 ## Contributing
 

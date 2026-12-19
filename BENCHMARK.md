@@ -2,19 +2,25 @@
 
 Windows · RTX 3090 24 GiB · RAM 64 GiB · ComfyUI 0.46.0 (a277b5b) · PyTorch 2.14.1+cu130 · comfy-kitchen 0.2.41 · comfy-aimdo 0.6.0
 
-| Parameter / Параметр | Value / Значение |
-|---|---|
-| Model / Модель | Ref2VA pruned INT8 ConvRot |
-| Video / Видео | 832 × 1472, 158 frames, 24 fps |
-| References / Референсы | 2 |
-| Sampler / Сэмплер | Euler, Pi-H3 1.5, 4 steps, Spark drop_k |
-| Compressed records / Сжатые матрицы | GPU 0.98 GiB, RAM 14.93 GiB |
-| Matrix restores / Распаковки | 200 × 4 = 800 |
-| NVML samples / Замеры NVML | 12 922 |
-| Peak by stage / Пики по этапам | Qwen 13.75, loader 8.90, sampler 12.36, decode 12.33 GiB |
-| Archive / Архив | 18 365 684 582 bytes |
-| Source / Исходник | 20 970 379 616 bytes |
+## Lighthouse · 1472 × 832 · 124 frames · 24 fps
 
-**English.** One run per configuration, same project inputs and seed. Standard loader with default memory policy versus compressed loader with gpu_gib 1 and --vram-headroom 9.5. The graph includes reference processing, Qwen, sampling, video and audio decoding and saving. NVML measures total device use at intervals and can miss short peaks. Stages are sequential. The archive restored all 932 tensors and header exactly. The video latent matched the earlier streaming run but differed from the standard loader. The private benchmark inputs are excluded.
+[Workflow](example_workflows/Lighthouse.json) · [Compressed result](examples/lighthouse/result.mp4)
 
-**Русский.** По одному прогону с одинаковыми входами и сидом. Штатная загрузка с обычным управлением памятью сравнивалась с загрузчиком gpu_gib 1 и --vram-headroom 9.5. Граф включает референсы, Qwen, генерацию, декодирование видео и звука, сохранение. NVML измеряет занятость всей карты с интервалами и может пропустить короткие пики. Память последовательных этапов не складывается. Все 932 тензора и заголовок восстановлены побайтно. Латент совпал с предыдущим потоковым запуском и отличался от штатного. Личные материалы проекта исключены.
+| | Standard loader | Kadr H3 Compress |
+|---|---:|---:|
+| Peak VRAM across the run | 13.57 GiB | 13.53 GiB |
+| Preparation and Qwen | 13.53 GiB | 13.53 GiB |
+| Peak VRAM during H3 sampling | 13.57 GiB | 12.31 GiB |
+| Peak VRAM during decoding | 8.48 GiB | 7.06 GiB |
+| Model setup | 1.84 s | 49.75 s |
+| Sampling including initialization | 108.77 s | 107.48 s |
+| Whole graph including save | 165.28 s | 214.22 s |
+| Peak process RAM (RSS) | 19.21 GiB | 23.98 GiB |
+
+**English.** One fresh ComfyUI process per run. Same bundled inputs, prompt, seed 42, MiniMax H3 Ref2VA pruned INT8 ConvRot, Qwen INT8, video VAE INT8, audio VAE FP32, Pi-H3 1.5, Euler 4 steps, standard Spark (speed, no drop_k), FFN split in two and DynamicVRAM with --vram-headroom 9.5. The control used UNETLoader and KJNodes FFN chunking. The packaged loader used gpu_gib 1. The graph was run through PromptExecutor using local model filenames. NVML samples total GPU memory periodically and can miss brief peaks. Stage times use node boundaries. The standard loader can defer work to sampling. Graph time excludes process startup. The test did not use a physical 16 GiB card.
+
+**Русский.** По одному запуску в отдельных процессах ComfyUI. Одинаковые изображения из пакета, промпт, сид 42, MiniMax H3 Ref2VA pruned INT8 ConvRot, Qwen INT8, видео VAE INT8, аудио VAE FP32, Pi-H3 1.5, Euler на 4 шага, Spark в режиме speed без drop_k, FFN в две части и DynamicVRAM с --vram-headroom 9.5. В контроле использованы UNETLoader и деление FFN из KJNodes. У загрузчика пакета gpu_gib = 1. Граф выполнен через PromptExecutor с локальными именами моделей. NVML замеряет занятость всей видеокарты с интервалами и может пропускать короткие пики. Время этапов измерено по границам нод. Штатный загрузчик может откладывать работу до сэмплинга. Время графа не включает запуск процесса. На физической карте 16 ГиБ этот пример не проверялся.
+
+Checkpoint / Веса: 20 970 379 616 → 18 365 684 582 bytes. SHA-256 verified on conversion. The check covers weights, not sampled video. Проверка SHA-256 при конвертации относится к весам. Побитовое совпадение видео не гарантируется.
+
+SSIM (FFmpeg, 124 decoded frames / 124 декодированных кадра) = 0.949085. This measures similarity, not which clip looks better. Метрика показывает сходство, а не превосходство одного ролика над другим.
