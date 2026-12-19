@@ -1,8 +1,8 @@
 # Kadr H3 Compress
 
-[English](README.md) · [Русский](README.ru.md) · **v0.3.1 preview**
+[English](README.md) · [Русский](README.ru.md) · **v0.4.0 preview**
 
-**Kadr H3 Compress** runs MiniMax H3 in ComfyUI with a smaller GPU memory footprint. It keeps compressed weights in system RAM and decodes them on the GPU as each layer runs.
+**Kadr H3 Compress** streams MiniMax H3 weights in ComfyUI. The loader reads compressed matrices from disk into four buffers and restores them on the GPU during generation. A separate Qwen node releases memory after each group of layers.
 
 [Download ZIP](https://github.com/kr1sebell/KadrH3Compress/archive/refs/heads/main.zip) · [Open the Ref2VA workflow](example_workflows/Ref2VA.json) · [Benchmarks](BENCHMARK.md)
 
@@ -62,7 +62,9 @@ Leave `spark_path = none` for standard Spark. The optional `drop_k` path require
 
 ## Memory and compatibility
 
-- `gpu_gib` sets the GPU budget for compressed matrices. Start at 1. If you run out of memory, try 0, then reduce the resolution or frame count. The `storage` output counts compressed matrices only.
+- To update, replace the package folder and restart ComfyUI. Existing `.kadrh3` files work unchanged. Each step rereads matrices outside the GPU cache. A local SSD is recommended. Performance depends on storage speed and the OS file cache.
+- [Lighthouse.json](example_workflows/Lighthouse.json) includes **Kadr H3 · Stream Qwen 32B**. In an existing graph you can replace Load CLIP with this node, select the same MiniMax H3 Qwen3-VL 32B file and reconnect the CLIP output. Qwen needs no conversion. The standard Load CLIP also works.
+- `gpu_gib` limits GPU caching of adapter and compressed weights. The `storage` output reports the matrix payload size and GPU cache limit. Start at 1. If you run out of memory, try 0, then reduce the resolution or frame count.
 - For a 16 GiB card try `--vram-headroom 1.5 --disable-comfy-compiler`. Windows Portable users can run `run_16gb_portable.cmd`. Headroom applies across the process. Physical 16 GiB cards remain unverified.
 - For custom workflows use the [standalone loader](examples/loader.json). Connect positive to both its conditioning input and your guider. FFN chunking is built in. Use the original checkpoint for merging or export because streamed matrices are only populated during execution.
 
@@ -70,16 +72,20 @@ Leave `spark_path = none` for standard Spark. The optional `drop_k` path require
 
 Same scene, 1472 × 832 (1.22 MP), 124 frames, two references, seed 42. Both runs used an RTX 3090 with 9.5 GiB of headroom, Pi-H3 1.5, Spark and four Euler steps. [Method and limitations](BENCHMARK.md)
 
-| | Standard loader | Kadr H3 Compress |
+| | Standard loaders | Package 0.4.0 with streamed Qwen |
 |---|---:|---:|
-| Peak VRAM across the run | 13.57 GiB | 13.53 GiB |
-| Preparation and Qwen | 13.53 GiB | 13.53 GiB |
-| Peak VRAM during H3 sampling | 13.57 GiB | 12.31 GiB |
-| Peak VRAM during decoding | 8.48 GiB | 7.06 GiB |
-| Model setup | 1.84 s | 49.75 s |
-| Sampling including initialization | 108.77 s | 107.48 s |
-| Whole graph including save | 165.28 s | 214.22 s |
-| Peak process RAM (RSS) | 19.21 GiB | 23.98 GiB |
+| H3 checkpoint | 19.53 GiB | 17.10 GiB |
+| Peak process RAM (RSS) | 19.21 GiB | 10.29 GiB |
+| Peak process RAM during H3 sampling | 17.46 GiB | 6.68 GiB |
+| Peak VRAM across the run | 13.57 GiB | 12.14 GiB |
+| Peak VRAM during input preparation and Qwen | 13.53 GiB | 10.27 GiB |
+| Peak VRAM during H3 sampling | 13.57 GiB | 12.14 GiB |
+| Peak VRAM during decoding | 8.48 GiB | 6.05 GiB |
+| H3 setup | 1.84 s | 3.94 s |
+| Sampling including initialization | 108.77 s | 102.53 s |
+| Whole graph including save | 165.28 s | 161.41 s |
+
+In the [separate H3 comparison](BENCHMARK.md) with the same streaming Qwen node, standard H3 finished in 158.58 s at 19.17 GiB peak process RAM. One run per configuration is insufficient to establish a consistent speedup.
 
 ## Contributing
 

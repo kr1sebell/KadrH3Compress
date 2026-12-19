@@ -1,16 +1,17 @@
 from pathlib import Path
-import numpy as np
-from PIL import Image
-import torch
-import nodes
+
+import comfy.model_management as mm
 import comfy.samplers
+import folder_paths
+import nodes
+import numpy as np
+import torch
 from comfy_extras.nodes_custom_sampler import BasicScheduler
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3SigmaShift
-import folder_paths
-import comfy.model_management as mm
+from PIL import Image
 
 from .archive import convert
-from .runtime import load
+from .runtime import load, stream_qwen
 
 
 def choices():
@@ -43,6 +44,22 @@ def device():
     return torch.cuda.device(d)
 
 
+class QwenLoader:
+    CATEGORY = "Kadr/H3"
+    RETURN_TYPES = ("CLIP",)
+    FUNCTION = "load_clip"
+    DESCRIPTION = "Stream the MiniMax H3 Qwen3-VL 32B text encoder in groups of layers on CUDA."
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"clip_name": (folder_paths.get_filename_list("text_encoders"),)}}
+
+    def load_clip(self, clip_name):
+        clip = nodes.CLIPLoader().load_clip(clip_name, "minimax")[0]
+        stream_qwen(clip.patcher)
+        return (clip,)
+
+
 class Loader:
     CATEGORY = "Kadr/H3"
     RETURN_TYPES = ("MODEL", "STRING")
@@ -61,7 +78,7 @@ class Loader:
                         "min": 0.0,
                         "max": 16.0,
                         "step": 0.25,
-                        "tooltip": "Compressed matrices in GPU memory. Excludes activations and VAE.",
+                        "tooltip": "GPU cache for adapter and compressed weights. Excludes activations and VAE.",
                     },
                 ),
                 "adapter_name": (["none"] + folder_paths.get_filename_list("loras"),),
@@ -80,7 +97,7 @@ class Loader:
             model, store = load(resolve(archive, ".kadrh3"), adapter_name, adapter_strength, gpu_gib)
         return (
             model,
-            f"Compressed matrices · GPU {store.local / 2**30:.2f} GiB · RAM {store.host / 2**30:.2f} GiB",
+            f"Matrix stream {store.stream_bytes / 2**30:.2f} GiB · GPU cache limit {store.limit / 2**30:.2f} GiB",
         )
 
 
@@ -176,8 +193,15 @@ class LighthouseReference:
         return {"ui": preview["ui"], "result": (image,)}
 
 
-NODE_CLASS_MAPPINGS = {"KadrH3LighthouseReference": LighthouseReference, "KadrH3QuickLoader": QuickLoader, "KadrH3CompressedLoader": Loader, "KadrH3Converter": Converter}
+NODE_CLASS_MAPPINGS = {
+    "KadrH3QwenLoader": QwenLoader,
+    "KadrH3LighthouseReference": LighthouseReference,
+    "KadrH3QuickLoader": QuickLoader,
+    "KadrH3CompressedLoader": Loader,
+    "KadrH3Converter": Converter,
+}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "KadrH3QwenLoader": "Kadr H3 · Stream Qwen 32B",
     "KadrH3LighthouseReference": "Kadr H3 · Lighthouse Reference",
     "KadrH3QuickLoader": "Kadr H3 · Ref2VA (Pi-H3 / Spark)",
     "KadrH3CompressedLoader": "Kadr H3 · Compressed Loader",

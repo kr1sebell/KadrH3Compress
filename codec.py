@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+
 import numpy as np
 import torch
 
@@ -64,36 +65,42 @@ extern "C" __global__ void compact(const byte* temp,const int* ends,byte* dest){
     for(int i=threadIdx.x;i<length;i+=blockDim.x)
         dest[start+i]=i<128?temp[w*CAP+i]:temp[(w+1)*CAP-length+i];
 }
-extern "C" __global__ void decode(const byte* src, const int* ends, const uint* lut,
-                                const byte* labels,int adaptive,byte* dest,int count){
+extern "C" __global__ void decode(const byte* __restrict__ src, const int* __restrict__ ends,
+        const uint* __restrict__ lut, const byte* __restrict__ labels, const byte* __restrict__ low,
+        int adaptive,byte* __restrict__ dest,int count){
     int t=blockIdx.x*blockDim.x+threadIdx.x,w=t/32,k=t%32;
     if(w>=count)return;
     const byte* ptr=src+(w?ends[w-1]:0);
+    const byte* end=src+ends[w];
     uint x=0;
     for(int j=0;j<4;j++)x|=uint(ptr[4*k+j])<<(8*j);
     ptr+=128;
-    for(int i=0;i<N;i+=32){
+    for(int i=0;i<N;i+=GROUP){
         int p=w*N+i;
         uint c=CLASS_ID(p,k);
-        uint e=lut[c*4096+(x&4095)];
-        dest[p+k]=e&255;
-        x=(e>>20)*(x>>12)+((e>>8)&4095);
-        #ifdef WIDE
-        bool read=x<L;
-        uint mask=__ballot_sync(FULL,read);
-        if(read)x=(x<<16)|((const unsigned short*)ptr)[__popc(mask&((1u<<k)-1))];
-        ptr+=2*__popc(mask);
-        #else
         #pragma unroll
-        for(int r=0;r<2;r++){
-            bool need=x<L;
-            uint m=__ballot_sync(FULL,need);
-            int bytes=__popc(m);
-            if(bytes>src+ends[w]-ptr)return;
-            if(need)x=(x<<8)|ptr[__popc(m&((1u<<k)-1))];
-            ptr+=__popc(m);
+        for(int j=0;j<GROUP;j+=32){
+            int rem=int(end-ptr);
+            // Prefetch a warp of renormalization bytes while looking up the symbol.
+            uint b0=k<rem ? ptr[k] : 0;
+            uint e=lut[c*4096+(x&4095)];
+            uint tail=low[(p+j+k)/4]>>(2*(k&3));
+            dest[p+j+k]=((e&63)<<2)|(tail&3);
+            x=(e>>20)*(x>>12)+((e>>8)&4095);
+            #pragma unroll
+            for(int r=0;r<2;r++){
+                bool need=x<L;
+                uint m=__ballot_sync(FULL,need);
+                int bytes=__popc(m);
+                if(bytes>end-ptr)return;
+                int rank=__popc(m&((1u<<k)-1));
+                if(r==0) {
+                    uint b=__shfl_sync(FULL,b0,rank);
+                    if(need)x=(x<<8)|b;
+                } else if(need)x=(x<<8)|ptr[rank];
+                ptr+=bytes;
+            }
         }
-        #endif
     }
 }
 """
@@ -123,13 +130,11 @@ def coding_tables(freq):
     f = freq.astype(np.int32)
     base = f.cumsum(1, dtype=np.int32) - f
     enc = (f << 16) | base
-    symbols = np.repeat(np.arange(f.size), f.ravel())
-    dec = (
-        (symbols % 256)
-        | ((np.arange(symbols.size) % 4096 - base.ravel()[symbols]) << 8)
-        | (f.ravel()[symbols] << 20)
-    )
-    return torch.from_numpy(enc), torch.from_numpy(dec.astype(np.int32)), freq.nbytes
+    # LUT entry packs the frequency, slot relative to the symbol base, and symbol.
+    values = (f << 20) - (base << 8) + np.arange(256, dtype=np.int32)
+    dec = np.repeat(values.ravel(), f.ravel())
+    dec.reshape(-1, 4096)[:] += np.arange(4096, dtype=np.int32) << 8
+    return torch.from_numpy(enc), torch.from_numpy(dec), freq.nbytes
 
 
 CUDA = r"""
@@ -149,11 +154,11 @@ extern "C" __global__ void profile_hist(const unsigned char *src,const unsigned 
 """
 
 
-def kernels(stripe, group):
-    source = f"#define N {stripe}\n#define GROUP {group}\n" + CUDA + SOURCE
+def kernels(names):
+    source = f"#define N {STRIPE}\n#define GROUP 256\n" + CUDA + SOURCE
     return [
         torch.cuda._compile_kernel(source, k, cuda_include_dirs=[str(Path(torch.__file__).parent)])
-        for k in ("profile_hist", "encode", "compact", "decode")
+        for k in names
     ]
 
 
@@ -177,8 +182,8 @@ def train(x, group):
 
 
 def encode_matrix(x, ops, stripe, group):
-    hist, encode, compact, _ = ops
-    rows, width = x.shape
+    hist, encode, compact = ops
+    width = x.shape[1]
     if x.numel() % stripe or width % group:
         raise ValueError("Unsupported matrix geometry")
     labels = train(x, group)
@@ -202,16 +207,15 @@ def encode_matrix(x, ops, stripe, group):
 def decode_matrix(decode, shape, buf, ends, lut, labels, low):
     n = ends.numel()
     width = shape[1]
-    shifts = torch.arange(0, 8, 2, device=low.device, dtype=torch.uint8)
     out = buf.new_empty(shape)
-    run(decode, (n + 7) // 8, buf, ends, lut, labels, width, out, n)
-    out <<= 2
-    out |= ((low[:, None] >> shifts) & 3).view_as(out)
+    # Two independent stripes per block to spread small matrices over more SMs.
+    decode(grid=((n + 1) // 2, 1, 1), block=(64, 1, 1), args=[buf, ends, lut, labels, low, width, out, n])
     return out
 
 
-@lru_cache(maxsize=1)
-def _ops():
+@lru_cache(maxsize=2)
+def _ops(encoding=False):
+    names = ("profile_hist", "encode", "compact") if encoding else ("decode",)
     if not hasattr(torch.cuda, "_compile_kernel"):
         raise RuntimeError("This PyTorch build lacks torch.cuda._compile_kernel")
     from torch.utils import cpp_extension
@@ -219,10 +223,10 @@ def _ops():
     # NVRTC uses no toolkit headers here. Wheel-only installs lack a CUDA root.
     root = cpp_extension.CUDA_HOME
     if root is not None:
-        return kernels(STRIPE, 256)
+        return kernels(names)
     try:
         cpp_extension.CUDA_HOME = str(Path(torch.__file__).parent)
-        return kernels(STRIPE, 256)
+        return kernels(names)
     finally:
         cpp_extension.CUDA_HOME = root
 
@@ -241,9 +245,9 @@ class Record:
         return Record(self.shape, buf.cuda(), ends.cuda(), lut, labels.cuda(), low.cuda())
 
     def restore(self):
-        return decode_matrix(_ops()[3], self.shape, *self.resident().parts).flatten()
+        return decode_matrix(_ops()[0], self.shape, *self.resident().parts).flatten()
 
 
 def pack(x, shape):
-    buf, ends, _, labels, low, freq = encode_matrix(x.view(shape), _ops(), STRIPE, 256)
+    buf, ends, _, labels, low, freq = encode_matrix(x.view(shape), _ops(encoding=True), STRIPE, 256)
     return Record(shape, buf.cpu(), ends.cpu(), freq, labels.cpu(), low.cpu())

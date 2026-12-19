@@ -2,15 +2,15 @@
 
 import hashlib
 import json
-from pathlib import Path
-import struct
-import time
-import math
-import tempfile
 import logging
-import comfy.utils
+import math
+import struct
+import tempfile
+import time
 import zipfile
+from pathlib import Path
 
+import comfy.utils
 import numpy as np
 import torch
 
@@ -55,11 +55,14 @@ def check(header):
 
 
 def record(z, key):
-    shape = MATRICES[key]
-    rows, width = shape
     if z.getinfo(key).file_size > 160 << 20:
         raise ValueError(key)
-    data = bytearray(z.read(key))
+    return unpack_record(key, bytearray(z.read(key)))
+
+
+def unpack_record(key, data):
+    shape = MATRICES[key]
+    rows, width = shape
     n = rows * width
     stripe = 262144
     count = n // stripe
@@ -156,14 +159,14 @@ def write_verified(path, h, start, tmp):
             progress.update(1)
         if restored.hexdigest() != digest.hexdigest():
             raise ValueError("Checkpoint round trip failed")
-    logging.info(
+    logging.getLogger(__name__).info(
         json.dumps(
-            dict(
-                source=path.stat().st_size,
-                packed=tmp.stat().st_size,
-                sha256=digest.hexdigest(),
-                tensors=len(keys),
-                seconds=time.monotonic() - t,
-            )
+            {
+                "source": path.stat().st_size,
+                "packed": tmp.stat().st_size,
+                "sha256": digest.hexdigest(),
+                "tensors": len(keys),
+                "seconds": time.monotonic() - t,
+            }
         )
     )
